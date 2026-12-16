@@ -20,6 +20,7 @@ import type { AbuseModel, FeeConfig } from '../src/model/types';
 import { isMethod, quote, type PaymentMethod } from '../src/payments/fees';
 import { clientIp, readBody, send, type Handler } from './http';
 import { getAggregate, SHARED_PET_ID, writeRecord } from './ledger';
+import { MAX_MATCH_PER_GIFT_RM } from '../src/config';
 
 export const API_VERSION = 'pawrunway-checkout-1';
 
@@ -126,15 +127,56 @@ function ipKey(ip: string, input: CheckoutInput): string {
   return input.scenario === 'attack-demo' ? `${ip}|attack-demo` : ip;
 }
 
+/** Approved gifts allowed per network (IP) and per device in 10 minutes; protects the shared ledger and pool. */
+export const MAX_GIFTS_10M = 10;
+/** Total match one network (IP) can draw from the pool in 24 hours (RM). */
+export const MAX_MATCH_PER_IP_DAY_RM = 200;
+const ONE_DAY = 24 * ONE_HOUR;
+
+interface MatchDraw {
+  t: number;
+  rm: number;
+}
+
 /**
- * Per-instance sliding-window counters.
- * The per-IP window counts only risky attempts (card payments, declines, blocks), so many honest wallet/FPX donors
- * behind one shared NAT address do not trip the 5-per-10-minutes rule. The current attempt always counts as one.
+ * Per-instance sliding-window counters (demo limitation: not shared across instances).
+ * The per-IP attempt window counts only risky attempts (card payments, declines, blocks), so many honest wallet/FPX
+ * donors behind one shared NAT address do not trip the 5-per-10-minutes rule. The current attempt always counts as one.
+ * Approved gifts are separately capped per IP and per device, and matched funds per IP per day.
  */
 export class RateState {
   private ipAttempts = new Map<string, number[]>();
   private deviceAttempts = new Map<string, Attempt[]>();
   private deviceCards = new Map<string, Map<string, number>>();
+  /** approval timestamps keyed by `ip:<ipKey>` and `fp:<fingerprint>` */
+  private approvals = new Map<string, number[]>();
+  private matchDraws = new Map<string, MatchDraw[]>();
+
+  private recentApprovals(key: string, now: number): number[] {
+    return (this.approvals.get(key) ?? []).filter((t) => now - t < TEN_MIN);
+  }
+
+  /** True when this network or device already has MAX_GIFTS_10M approved gifts in the last 10 minutes. */
+  giftLimitReached(ip: string, input: CheckoutInput, now: number): boolean {
+    return (
+      this.recentApprovals(`ip:${ipKey(ip, input)}`, now).length >= MAX_GIFTS_10M ||
+      this.recentApprovals(`fp:${input.client.fingerprint}`, now).length >= MAX_GIFTS_10M
+    );
+  }
+
+  /** Match this network may still draw today (RM). */
+  matchRoom(ip: string, input: CheckoutInput, now: number): number {
+    const used = (this.matchDraws.get(ipKey(ip, input)) ?? []).filter((d) => now - d.t < ONE_DAY).reduce((s, d) => s + d.rm, 0);
+    return Math.max(0, MAX_MATCH_PER_IP_DAY_RM - used);
+  }
+
+  recordMatch(ip: string, input: CheckoutInput, now: number, rm: number): void {
+    if (rm <= 0) return;
+    const key = ipKey(ip, input);
+    const draws = (this.matchDraws.get(key) ?? []).filter((d) => now - d.t < ONE_DAY);
+    draws.push({ t: now, rm });
+    touch(this.matchDraws, key, draws);
+  }
 
   /** Signals for the current attempt (the attempt itself is counted). */
   signals(ip: string, input: CheckoutInput, now: number): AbuseSignals {
@@ -169,6 +211,13 @@ export class RateState {
     const dev = (this.deviceAttempts.get(fp) ?? []).filter((a) => now - a.t < ONE_HOUR);
     dev.push({ t: now, declined: status === 'declined' });
     touch(this.deviceAttempts, fp, dev);
+    if (status === 'approved') {
+      for (const key of [`ip:${ipKey(ip, input)}`, `fp:${fp}`]) {
+        const list = this.recentApprovals(key, now);
+        list.push(now);
+        touch(this.approvals, key, list);
+      }
+    }
     if (input.method === 'card' || status !== 'approved') {
       const key = ipKey(ip, input);
       const ipList = (this.ipAttempts.get(key) ?? []).filter((t) => now - t < TEN_MIN);
@@ -198,7 +247,10 @@ export async function processCheckout(state: RateState, ip: string, input: Check
   const q = quote(input.amount, input.method, FEES);
   let status: CheckoutResponse['status'];
   if (result.decision === 'block') status = 'blocked';
-  else if (input.scenario === 'declined') {
+  else if (state.giftLimitReached(ip, input, now)) {
+    status = 'blocked';
+    reasons.unshift(`Too many gifts from this network/device in 10 minutes (limit ${MAX_GIFTS_10M})`);
+  } else if (input.scenario === 'declined') {
     status = 'declined';
     reasons.unshift('Simulated bank decline (demo outcome selector)');
   } else status = 'approved';
@@ -207,7 +259,7 @@ export async function processCheckout(state: RateState, ip: string, input: Check
   let matched = 0;
   let shared = false;
   if (status === 'approved') {
-    matched = Math.min(input.matchRm, input.amount);
+    matched = Math.min(input.matchRm, input.amount, MAX_MATCH_PER_GIFT_RM, state.matchRoom(ip, input, now));
     if (SHARED_PET_ID.test(input.petId)) {
       const agg = await getAggregate(now);
       if (agg.shared) {
@@ -228,6 +280,7 @@ export async function processCheckout(state: RateState, ip: string, input: Check
       }
     }
   }
+  state.recordMatch(ip, input, now, matched);
   return {
     status,
     receiptId: id,

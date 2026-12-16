@@ -98,15 +98,49 @@ describe('api/checkout handler', () => {
     expect((await call(handler, { body: card(99) })).body.status).toBe('approved');
   });
 
-  it('does not count approved wallet/FPX gifts toward the IP limit (donors behind one NAT)', async () => {
+  it('does not count approved wallet/FPX gifts toward the attempt limit, but caps gifts per network at 10 per 10 min', async () => {
     let t = 0;
     const handler = createHandler(new RateState(), () => (t += 1000));
-    for (let i = 0; i < 12; i++) {
-      const r = await call(handler, {
+    const statuses: string[] = [];
+    let last: Captured | undefined;
+    for (let i = 0; i < 11; i++) {
+      last = await call(handler, {
         body: good({ method: i % 2 ? 'fpx' : 'ewallet', amount: 30 + i, client: { fingerprint: `donor-${i}abc`, elapsedMs: 90_000 } }),
       });
-      expect(r.body.status).toBe('approved');
+      statuses.push(String(last.body.status));
     }
+    expect(statuses.slice(0, 10).every((s) => s === 'approved')).toBe(true);
+    expect(statuses[10]).toBe('blocked');
+    expect((last!.body.risk as { reasons: string[] }).reasons[0]).toMatch(/Too many gifts from this network\/device in 10 minutes/);
+    t += 10 * 60 * 1000;
+    expect((await call(handler, { body: good({ client: { fingerprint: 'donor-xyz99', elapsedMs: 90_000 } }) })).body.status).toBe('approved');
+  });
+
+  it('caps gifts per device at 10 per 10 min across networks', async () => {
+    let t = 0;
+    const handler = createHandler(new RateState(), () => (t += 1000));
+    const statuses: string[] = [];
+    for (let i = 0; i < 11; i++) {
+      const r = await call(handler, { headers: { 'x-forwarded-for': `192.0.2.${i}`, 'content-type': 'application/json' }, body: good() });
+      statuses.push(String(r.body.status));
+    }
+    expect(statuses.filter((s) => s === 'approved')).toHaveLength(10);
+    expect(statuses[10]).toBe('blocked');
+  });
+
+  it('caps the match at RM100 per gift and RM200 per network per day', async () => {
+    let t = 0;
+    const handler = createHandler(new RateState(), () => t);
+    const gift = (i: number) =>
+      call(handler, { body: good({ amount: 500, method: 'fpx', matchRm: 500, client: { fingerprint: `matcher-${i}`, elapsedMs: 90_000 } }) });
+    const matched: unknown[] = [];
+    for (let i = 0; i < 3; i++) {
+      t += 60_000;
+      matched.push((await gift(i)).body.matched_rm);
+    }
+    expect(matched).toEqual([100, 100, 0]);
+    t += 24 * 60 * 60 * 1000;
+    expect((await gift(9)).body.matched_rm).toBe(100);
   });
 
   it('keeps the attack demo in separate counters so the visitor can still donate', async () => {

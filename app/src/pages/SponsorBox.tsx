@@ -1,5 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import { fmtRm } from '../components';
+import { MAX_MATCH_PER_GIFT_RM } from '../config';
 import { clampInt } from '../model/features';
 import { useT, type Key } from '../i18n';
 import type { ListingView } from '../listings';
@@ -38,7 +39,7 @@ export function SponsorBox({ v, fees }: { v: ListingView; fees: FeeConfig }) {
   const amount = preset === 'custom' ? clampInt(custom, 5, 5000, 5) : preset;
   const amountOk = preset !== 'custom' || customValid;
   const q = quote(amount, method, fees);
-  const matchRm = Math.min(amount, v.matchAvailableRm);
+  const matchRm = Math.min(amount, v.matchAvailableRm, MAX_MATCH_PER_GIFT_RM);
 
   const switchMode = (m: Mode) => {
     setMode(m);

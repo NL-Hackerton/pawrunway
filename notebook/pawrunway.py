@@ -990,7 +990,10 @@ GAMING
 # %%
 # measured from the production build: JS 30 KB + CSS 3 KB + HTML 1 KB + meta/demo JSON 10 KB (gzip); model JSON added below
 BUILD = {"first_visit_kb_gzip": 45, "model_json_kb_gzip": 0, "sessions_per_mau": 3, "checkout_calls_per_mau": 0.3}
-stay_kb_gz = len(__import__("gzip").compress(open(OUT / "model" / "stay_model.json", "rb").read())) / 1024
+import zlib
+_z = zlib.compressobj(9, zlib.DEFLATED, 31)
+_raw = open(OUT / "model" / "stay_model.json", "rb").read()
+stay_kb_gz = len(_z.compress(_raw) + _z.flush()) / 1024  # gzip level 9, same as the app build
 BUILD["model_json_kb_gzip"] = round(stay_kb_gz)
 gb_per_1000 = 1000 * BUILD["sessions_per_mau"] * (BUILD["first_visit_kb_gzip"] + BUILD["model_json_kb_gzip"]) / 1024 / 1024
 print(f"model JSON gzip: {stay_kb_gz:.0f} KB | transfer per 1,000 MAU ≈ {gb_per_1000:.2f} GB/month")
@@ -1021,9 +1024,9 @@ HOSTING_USD = {
 }
 rng_m = np.random.RandomState(1)
 rows = []
-for name, s in SCEN.items():
+def simulate(s, n=5000):
     sims = []
-    for _ in range(5000):
+    for _ in range(n):
         u = lambda lo_hi: rng_m.uniform(*lo_hi)
         donors = 1000 * u(s["visit"]) * u(s["conv"])
         ms = u(s["mon_share"])
@@ -1033,22 +1036,35 @@ for name, s in SCEN.items():
         gross = (donors * (1 - ms) * one + active_recurring * mon) * (1 + u(s["match"]))
         fees = donors * (1 - ms) * fee_rm(np.array(one), s["fee"]) + active_recurring * fee_rm(np.array(mon), s["fee"])
         sims.append((gross, float(fees)))
-    g = np.array(sims)
+    return np.array(sims)
+
+
+for name, s in SCEN.items():
+    g = simulate(s)
     for hk, hv in HOSTING_USD.items():
         cost = 0.0 if hk.startswith("demo") else (hv or 0.0) * USD_RM + DOMAIN_RM + OPS_RM
         rows.append({"scenario": name, "hosting": hk, "gross RM/month (median)": np.median(g[:, 0]),
                      "gross RM/month (p10-p90)": f"{np.quantile(g[:, 0], .1):.0f}-{np.quantile(g[:, 0], .9):.0f}",
-                     "payment fees RM": np.median(g[:, 1]), "hosting+ops RM (inference RM0)": cost,
-                     "net to shelters RM": np.median(g[:, 0] - g[:, 1]) - cost,
-                     "operating cost / gross": (cost + np.median(g[:, 1])) / np.median(g[:, 0])})
+                     "payment fees RM": g[:, 1].mean(), "hosting+ops RM (inference RM0)": cost,
+                     "net to shelters RM": np.median(g[:, 0]) - g[:, 1].mean() - cost,
+                     "operating cost / gross": (cost + g[:, 1].mean()) / np.median(g[:, 0])})
 ECON = pd.DataFrame(rows).set_index(["scenario", "hosting"]).round(3)
+# sensitivity: the base scenario with the donation-page visit rate fixed (the most uncertain input)
+sens_rows = []
+prod_cost = DOMAIN_RM + OPS_RM
+for v in [0.05, 0.10, 0.20, 0.30]:
+    g = simulate({**SCEN["base"], "visit": (v, v)})
+    sens_rows.append({"visit rate": v, "gross RM/month (median)": np.median(g[:, 0]),
+                      "platform + fees / gross (production, free tier)": (prod_cost + g[:, 1].mean()) / np.median(g[:, 0])})
+VISIT_SENS = pd.DataFrame(sens_rows).set_index("visit rate").round(3)
+print(VISIT_SENS)
 spike_gb = gb_per_1000 * 10
 print(f"10x traffic spike: {spike_gb:.1f} GB/month transfer and ~{int(1000 * 10 * BUILD['checkout_calls_per_mau'])} checkout calls/month, "
       "both inside the free tiers (Cloudflare Pages: unlimited static bandwidth; Workers free: 100,000 requests/day).")
 ECON
 
 # %% [markdown]
-# Steady state means a full year of monthly cohorts with the stated retention. Even with a paid hosting tier, platform
+# Payment fees are the simulation mean (the median can be RM0 in the optimistic scenario because most gifts there are RM100+ via a fee-free nonprofit FPX plan). The visit-rate table shows the most uncertain input. Steady state means a full year of monthly cohorts with the stated retention. Even with a paid hosting tier, platform
 # cost per 1,000 active users is a few percent of the money raised; payment fees dominate, which is why the checkout
 # routes small gifts to percentage-priced wallets and large gifts to flat-fee FPX.
 
@@ -1071,12 +1087,14 @@ meta = {
         "sensitivity_band4": SENS.reset_index().to_dict("records"),
         "negative_results": NEG.reset_index().to_dict("records"),
         "economics": ECON.reset_index().to_dict("records"),
+        "visit_sensitivity": VISIT_SENS.reset_index().to_dict("records"),
         "whatif": WHATIF.reset_index().to_dict("records"),
         "parity_max_abs_diff": parity_max, "n_rounds": N_ROUNDS, "n_train": int(len(y)),
     },
     "matching": {"rescuer_cap": 0.25, "fast_floor": 0.15, "weight": "remaining_goal * p_long"},
     "fees": {"wallet_pct": 0.015, "fpx_flat_rm": 1.25, "card_pct": 0.03, "card_flat_rm": 1.0, "route_threshold_rm": 100},
     "usd_rm": USD_RM,
+    "model_gzip_kb": round(stay_kb_gz),
 }
 def _clean(o):
     if isinstance(o, dict):

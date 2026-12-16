@@ -87,12 +87,16 @@ export interface Meta {
     negative_results: MetricRow[];
     economics: MetricRow[];
     whatif: MetricRow[];
+    /** visit-rate sensitivity of the base scenario (optional in older exports) */
+    visit_sensitivity?: MetricRow[];
     parity_max_abs_diff: number;
     n_rounds?: number;
     n_train?: number;
     [k: string]: unknown;
   };
   matching: MatchingConfig;
+  /** gzip size of stay_model.json measured by the notebook (KB) */
+  model_gzip_kb?: number;
   fees: FeeConfig;
 }
 

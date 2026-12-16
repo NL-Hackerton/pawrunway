@@ -40,7 +40,8 @@ export function Costs({ data, query }: { data: AppData; query: URLSearchParams }
   const k = mau / 1000;
   // donations and payment fees scale with users; hosting + operations are fixed monthly costs
   const gross = num(row, 'gross RM/month (median)') * k;
-  const fees = num(row, 'payment fees RM') * k;
+  const feesKey = Object.keys(rows[0] ?? {}).find((c) => c.startsWith('payment fees RM')) ?? 'payment fees RM';
+  const fees = num(row, feesKey) * k;
   const ops = num(row, 'hosting+ops RM (inference RM0)');
   const net = gross - fees - ops;
   const ratio = gross > 0 ? (fees + ops) / gross : 0;
@@ -111,11 +112,27 @@ export function Costs({ data, query }: { data: AppData; query: URLSearchParams }
         </div>
       </dl>
       <p class="note">
-        <span data-testid="model-size">{t('costs.model', { kb: Math.round(data.modelBytes / 1024), gz: Math.round(__MODEL_GZIP_BYTES__ / 1024) })}</span>
+        <span data-testid="model-size">
+          {t('costs.model', {
+            kb: Math.round(data.modelBytes / 1024),
+            // the notebook's measurement; the build-time gzip of the same file is only a fallback
+            gz: data.meta.model_gzip_kb ?? Math.round(__MODEL_GZIP_BYTES__ / 1024),
+          })}
+        </span>
       </p>
       <p class="note">{t('costs.free')}</p>
       <Section title={t('costs.table')} id="econ-h">
-        <MetricTable rows={rows} />
+        <MetricTable
+          rows={rows.map((r) =>
+            Object.fromEntries(Object.entries(r).map(([c, v]) => [c === 'payment fees RM' ? 'payment fees RM (mean)' : c, v])),
+          )}
+        />
+        {data.meta.metrics.visit_sensitivity?.length ? (
+          <>
+            <h3>{t('costs.visitSensitivity')}</h3>
+            <MetricTable rows={data.meta.metrics.visit_sensitivity} />
+          </>
+        ) : null}
       </Section>
     </div>
   );

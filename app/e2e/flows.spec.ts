@@ -388,6 +388,23 @@ test.describe('resilience and sharing', () => {
     await expect(page.getByTestId('model-size')).toContainText(`${kb} KB gzip (level 9`);
   });
 
+  test('costs page uses the notebook gzip size and shows the visit-rate sensitivity table', async ({ page }) => {
+    await page.route('**/model/meta.json', async (route) => {
+      const meta = await (await route.fetch()).json();
+      meta.model_gzip_kb = 106;
+      meta.metrics.visit_sensitivity = [
+        { 'visit rate': 0.05, 'gross RM/month (median)': 400, 'platform+fees share': 0.25 },
+        { 'visit rate': 0.3, 'gross RM/month (median)': 2400, 'platform+fees share': 0.05 },
+      ];
+      await route.fulfill({ json: meta });
+    });
+    await page.goto('/#/costs');
+    await expect(page.getByTestId('model-size')).toContainText('106 KB gzip');
+    await expect(page.getByRole('heading', { name: 'Sensitivity to the visit rate (base scenario)' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'platform+fees share' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'payment fees RM (mean)' })).toBeVisible();
+  });
+
   test('model card shows metrics and limitations', async ({ page }) => {
     await page.goto('/#/model');
     await expect(page.getByRole('heading', { name: 'Model comparison' })).toBeVisible();

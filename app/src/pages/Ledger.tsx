@@ -99,41 +99,6 @@ export function Ledger({ data }: { data: AppData }) {
         </p>
       ) : null}
 
-      <Section title={t('ledger.flow')} id="flow-h">
-        <MoneyFlow t={t} />
-        <p class="note">{t('pet.releaseText')}</p>
-      </Section>
-
-      <Section title={t('ledger.pool')} id="pool-h">
-        <p data-testid="pool-balance">
-          {t('ledger.poolBalance', { bal: Math.round(views.poolBalanceRm).toLocaleString('en-MY'), pool: views.poolRm.toLocaleString('en-MY') })}
-        </p>
-        <h3>{t('ledger.allocation')}</h3>
-        <p class="note">
-          {t('ledger.allocText', { cap: fmtPct(data.meta.matching.rescuer_cap), floor: fmtPct(data.meta.matching.fast_floor) })}
-        </p>
-        <dl class="stats">
-          <div>
-            <dt>{t('ledger.alloc.gini')}</dt>
-            <dd>{gini(views.list.map((v) => v.allocationRm)).toFixed(2)}</dd>
-          </div>
-          <div>
-            <dt>{t('ledger.alloc.maxRescuer')}</dt>
-            <dd>{fmtPct(maxRescuer, 1)}%</dd>
-          </div>
-          <div>
-            <dt>{t('ledger.alloc.fast')}</dt>
-            <dd>{fmtPct(fastShare, 1)}%</dd>
-          </div>
-          <div>
-            <dt>{t('ledger.alloc.any')}</dt>
-            <dd>{fmtPct(anyShare)}%</dd>
-          </div>
-        </dl>
-        <h3>{t('ledger.equity')}</h3>
-        <MetricTable rows={data.meta.metrics.equity} />
-      </Section>
-
       <Section title={views.shared ? `${t('ledger.perAnimal')} · ${t('ledger.allVisitors')}` : t('ledger.perAnimal')} id="rows-h">
         <div class="table-wrap" tabIndex={0} role="region" aria-label={t('ledger.title')}>
           <table class="table" data-testid="ledger-table">
@@ -180,6 +145,41 @@ export function Ledger({ data }: { data: AppData }) {
             </tfoot>
           </table>
         </div>
+      </Section>
+
+      <Section title={t('ledger.flow')} id="flow-h">
+        <MoneyFlow t={t} />
+        <p class="note">{t('pet.releaseText')}</p>
+      </Section>
+
+      <Section title={t('ledger.pool')} id="pool-h">
+        <p data-testid="pool-balance">
+          {t('ledger.poolBalance', { bal: Math.round(views.poolBalanceRm).toLocaleString('en-MY'), pool: views.poolRm.toLocaleString('en-MY') })}
+        </p>
+        <h3>{t('ledger.allocation')}</h3>
+        <p class="note">
+          {t('ledger.allocText', { cap: fmtPct(data.meta.matching.rescuer_cap), floor: fmtPct(data.meta.matching.fast_floor) })}
+        </p>
+        <dl class="stats">
+          <div>
+            <dt>{t('ledger.alloc.gini')}</dt>
+            <dd>{gini(views.list.map((v) => v.allocationRm)).toFixed(2)}</dd>
+          </div>
+          <div>
+            <dt>{t('ledger.alloc.maxRescuer')}</dt>
+            <dd>{fmtPct(maxRescuer, 1)}%</dd>
+          </div>
+          <div>
+            <dt>{t('ledger.alloc.fast')}</dt>
+            <dd>{fmtPct(fastShare, 1)}%</dd>
+          </div>
+          <div>
+            <dt>{t('ledger.alloc.any')}</dt>
+            <dd>{fmtPct(anyShare)}%</dd>
+          </div>
+        </dl>
+        <h3>{t('ledger.equity')}</h3>
+        <MetricTable rows={data.meta.metrics.equity} />
       </Section>
 
       {views.shared ? (
