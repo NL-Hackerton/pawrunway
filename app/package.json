@@ -1,0 +1,28 @@
+{
+  "name": "pawrunway",
+  "private": true,
+  "version": "1.0.0",
+  "description": "PawRunway: adoption-speed model drives per-animal care-runway fundraising goals (synthetic demo, simulated payments).",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run build:api && vite build && vite build -c vite.widget.config.mts",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "build:api": "esbuild server/checkout.ts --bundle --platform=node --format=esm --target=node20 --outfile=api/checkout.mjs --banner:js=\"// Generated from server/checkout.ts by npm run build:api. Do not edit.\""
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

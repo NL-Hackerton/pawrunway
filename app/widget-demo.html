@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Partner pet page (test page) · PawRunway widget demo</title>
+    <style>
+      body { font: 16px/1.5 Georgia, 'Times New Roman', serif; margin: 0; background: #f6f6f4; color: #1f2328; }
+      .test-banner { background: #7c2d12; color: #fff; padding: 10px 16px; font: 600 15px/1.4 system-ui, sans-serif; text-align: center; }
+      main { max-width: 880px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 24px; grid-template-columns: 1fr; }
+      @media (min-width: 760px) { main { grid-template-columns: 1.4fr 1fr; } }
+      .photo { aspect-ratio: 4 / 3; background: repeating-linear-gradient(45deg, #e4e0d8, #e4e0d8 12px, #ece9e3 12px, #ece9e3 24px); border-radius: 8px; display: grid; place-items: center; color: #57606a; font-family: system-ui, sans-serif; }
+      dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; }
+      dt { font-weight: 700; }
+      h2 { font-family: system-ui, sans-serif; font-size: 18px; }
+      code, pre { font-size: 13px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 8px; display: block; overflow-x: auto; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <div class="test-banner" role="note">Test page — not PetFinder.my. A mock partner listing with a synthetic profile, used to demonstrate the embed widget.</div>
+    <main>
+      <article>
+        <h1>Coco (synthetic demo profile)</h1>
+        <div class="photo" aria-label="Photo placeholder">photo placeholder</div>
+        <dl>
+          <dt>Species</dt><dd>Cat</dd>
+          <dt>Listing</dt><dd>demo-004 (synthetic)</dd>
+          <dt>Rescuer</dt><dd>Klang Valley Paws (synthetic)</dd>
+        </dl>
+        <p>This page imitates a partner pet listing. The box on the right is added by one script tag.</p>
+        <h2>Embed code used on this page</h2>
+        <pre><code>&lt;script src="/widget.js" data-pet="demo-004"&gt;&lt;/script&gt;</code></pre>
+      </article>
+      <aside>
+        <h2>Support this animal</h2>
+        <script src="/widget.js" data-pet="demo-004"></script>
+        <h2>Widget from an inline profile</h2>
+        <script
+          src="/widget.js"
+          data-profile='{"name":"Sample kitten","Type":2,"Age":3,"Breed1":266,"Breed2":0,"Gender":2,"Color1":5,"Color2":0,"Color3":0,"MaturitySize":2,"FurLength":1,"Vaccinated":2,"Dewormed":1,"Sterilized":2,"Health":1,"Quantity":1,"Fee":0,"State":41326,"VideoAmt":0,"PhotoAmt":4,"description":"Synthetic test profile for the widget demo.","rescuer_listings":3,"rescuer":"Demo rescuer (synthetic)"}'
+        ></script>
+      </aside>
+    </main>
+  </body>
+</html>

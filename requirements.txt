@@ -1,0 +1,8 @@
+lightgbm>=4.3
+scikit-learn>=1.4
+pandas>=2.1
+numpy>=1.26
+matplotlib>=3.8
+jupytext>=1.16
+nbconvert>=7.0
+ipykernel>=6.0
