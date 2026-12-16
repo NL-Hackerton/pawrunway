@@ -3,6 +3,7 @@ import type { AppData } from '../data';
 import { useT, type Key, type T } from '../i18n';
 import { useViews } from '../listings';
 import { gini } from '../model/matching';
+import { isMethod } from '../payments/fees';
 import { storageAvailable } from '../storage';
 
 function MoneyFlow({ t }: { t: T }) {
@@ -72,6 +73,26 @@ export function Ledger({ data }: { data: AppData }) {
     <div class="ledger-page">
       <h1>{t('ledger.title')}</h1>
       <p class="lede">{t('ledger.intro')}</p>
+      <div data-testid="shared-status">
+        {views.shared ? (
+          <p>
+            <span class="badge badge-info">{t('ledger.allVisitors')}</span>{' '}
+            {t('ledger.sharedSummary', {
+              n: views.shared.totals.donations.toLocaleString('en-MY'),
+              gross: views.shared.totals.grossRm.toLocaleString('en-MY'),
+              matched: views.shared.totals.matchedRm.toLocaleString('en-MY'),
+            })}
+          </p>
+        ) : views.sharedState === 'loading' ? (
+          <p class="note" role="status">
+            {t('ledger.loadingShared')}
+          </p>
+        ) : (
+          <p class="notice" role="status">
+            {t('ledger.sharedOff')}
+          </p>
+        )}
+      </div>
       {!storageAvailable() ? (
         <p class="notice" role="status">
           {t('ledger.storageOff')}
@@ -113,7 +134,7 @@ export function Ledger({ data }: { data: AppData }) {
         <MetricTable rows={data.meta.metrics.equity} />
       </Section>
 
-      <Section title={t('ledger.title')} id="rows-h">
+      <Section title={views.shared ? `${t('ledger.perAnimal')} · ${t('ledger.allVisitors')}` : t('ledger.perAnimal')} id="rows-h">
         <div class="table-wrap" tabIndex={0} role="region" aria-label={t('ledger.title')}>
           <table class="table" data-testid="ledger-table">
             <thead>
@@ -160,6 +181,48 @@ export function Ledger({ data }: { data: AppData }) {
           </table>
         </div>
       </Section>
+
+      {views.shared ? (
+        <Section title={t('ledger.recentAll')} id="recent-all-h">
+          {views.shared.recent.length === 0 ? (
+            <p class="muted">{t('ledger.noDonations')}</p>
+          ) : (
+            <div class="table-wrap" tabIndex={0} role="region" aria-label={t('ledger.recentAll')}>
+              <table class="table" data-testid="shared-recent-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t('ledger.when')}</th>
+                    <th scope="col">{t('ledger.animal')}</th>
+                    <th scope="col">{t('ledger.method')}</th>
+                    <th scope="col" class="num">{t('ledger.amount')}</th>
+                    <th scope="col" class="num">{t('ledger.fees')}</th>
+                    <th scope="col" class="num">{t('ledger.matched')}</th>
+                    <th scope="col">ID</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {views.shared.recent.map((r) => (
+                    <tr key={r.receiptId}>
+                      <td>{new Date(r.ts).toLocaleString('en-MY')}</td>
+                      <td>{names.get(r.petId) ?? r.petId}</td>
+                      <td>
+                        {isMethod(r.method) ? t(`sponsor.method.${r.method}` as Key) : r.method}
+                        {r.recurring ? ` · ${t('sponsor.monthly')}` : ''}
+                      </td>
+                      <td class="num">{r.amountRm.toFixed(2)}</td>
+                      <td class="num">{(r.feeCents / 100).toFixed(2)}</td>
+                      <td class="num">{r.matchedRm.toFixed(2)}</td>
+                      <td>
+                        <code>{r.receiptId}</code>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Section>
+      ) : null}
 
       <Section title={t('ledger.recent')} id="recent-h">
         {views.donations.length === 0 ? (

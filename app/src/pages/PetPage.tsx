@@ -5,7 +5,18 @@ import { useT } from '../i18n';
 import { useViews, type ListingView } from '../listings';
 import { SponsorBox } from './SponsorBox';
 
-export function PetDetail({ v, data, sharedNote }: { v: ListingView; data: AppData; sharedNote?: boolean }) {
+export function PetDetail({
+  v,
+  data,
+  sharedNote,
+  allVisitors,
+}: {
+  v: ListingView;
+  data: AppData;
+  sharedNote?: boolean;
+  /** progress includes every visitor's simulated donations */
+  allVisitors: boolean;
+}) {
   const { t } = useT();
   const g = v.a.goal;
   useEffect(() => {
@@ -45,7 +56,10 @@ export function PetDetail({ v, data, sharedNote }: { v: ListingView; data: AppDa
               {t('pet.goal')}: <span data-testid="goal">{fmtRm(v.goalRm)}</span>
             </h2>
             <Progress value={v.fundedRm} max={v.goalRm} label={t('pet.progress', { raised: Math.round(v.fundedRm), goal: v.goalRm })} />
-            <p class="muted small">{t('pet.progress', { raised: Math.round(v.fundedRm), goal: v.goalRm })}</p>
+            <p class="muted small" data-testid="pet-progress">
+              {t('pet.progress', { raised: Math.round(v.fundedRm), goal: v.goalRm })}
+              {allVisitors ? ` · ${t('ledger.allVisitors')}` : ''}
+            </p>
             {v.matchAvailableRm >= 1 ? <p class="badge">{t('pet.matchLeft', { rm: v.matchAvailableRm })}</p> : null}
             <GoalTable a={v.a} capDays={data.meta.cost.max_runway_days} />
           </section>
@@ -81,5 +95,5 @@ export function PetPage({ data, id }: { data: AppData; id: string }) {
         </a>
       </div>
     );
-  return <PetDetail v={v} data={data} />;
+  return <PetDetail v={v} data={data} allVisitors={views.shared !== null} />;
 }

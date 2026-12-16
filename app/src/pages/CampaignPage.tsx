@@ -3,6 +3,7 @@ import type { AppData } from '../data';
 import { useT } from '../i18n';
 import { standaloneView, useViews } from '../listings';
 import { decodeCampaign } from '../share';
+import { getShared } from '../sharedLedger';
 import { getDonations } from '../store';
 import { PetDetail } from './PetPage';
 
@@ -20,6 +21,6 @@ export function CampaignPage({ data, encoded }: { data: AppData; encoded: string
       </div>
     );
   const local = views.byId.get(campaign.id);
-  const v = local ?? standaloneView(data, campaign, getDonations());
-  return <PetDetail v={v} data={data} sharedNote={!local} />;
+  const v = local ?? standaloneView(data, campaign, getDonations(), getShared());
+  return <PetDetail v={v} data={data} sharedNote={!local} allVisitors={views.shared !== null} />;
 }

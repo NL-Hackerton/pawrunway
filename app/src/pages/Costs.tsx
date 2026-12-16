@@ -22,27 +22,6 @@ function num(r: MetricRow | undefined, k: string): number {
   return typeof v === 'number' ? v : 0;
 }
 
-/** gzip size of the model file measured in this browser (null if CompressionStream is unavailable). */
-function useGzipSize(): number | null {
-  const [size, setSize] = useState<number | null>(null);
-  useEffect(() => {
-    if (typeof CompressionStream === 'undefined') return;
-    let alive = true;
-    fetch(import.meta.env.BASE_URL + 'model/stay_model.json')
-      .then((r) => {
-        if (!r.body) throw new Error('no body');
-        return r.body.pipeThrough(new CompressionStream('gzip'));
-      })
-      .then((s) => new Response(s).arrayBuffer())
-      .then((b) => alive && setSize(b.byteLength))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-  return size;
-}
-
 export function Costs({ data, query }: { data: AppData; query: URLSearchParams }) {
   const { t } = useT();
   const rows = data.meta.metrics.economics;
@@ -52,7 +31,6 @@ export function Costs({ data, query }: { data: AppData; query: URLSearchParams }
   const [mau, setMau] = useState(Number.isFinite(initialMau) && initialMau >= MIN_MAU && initialMau <= MAX_MAU ? Math.round(initialMau) : 1000);
   const [scenario, setScenario] = useState(scenarios.includes(query.get('scenario') ?? '') ? query.get('scenario')! : 'base');
   const [hosting, setHosting] = useState(hostings[1] ?? hostings[0]);
-  const gz = useGzipSize();
 
   useEffect(() => {
     replaceQuery('/costs', new URLSearchParams({ mau: String(mau), scenario }));
@@ -133,8 +111,7 @@ export function Costs({ data, query }: { data: AppData; query: URLSearchParams }
         </div>
       </dl>
       <p class="note">
-        {t('costs.model', { kb: Math.round(data.modelBytes / 1024) })}
-        {gz !== null ? ` gzip: ${Math.round(gz / 1024)} KB.` : ''}
+        <span data-testid="model-size">{t('costs.model', { kb: Math.round(data.modelBytes / 1024), gz: Math.round(__MODEL_GZIP_BYTES__ / 1024) })}</span>
       </p>
       <p class="note">{t('costs.free')}</p>
       <Section title={t('costs.table')} id="econ-h">

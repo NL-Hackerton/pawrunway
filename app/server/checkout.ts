@@ -1,8 +1,12 @@
 // Simulated checkout (Vercel Node serverless function). No money moves: there is no payment gateway call.
 // Contract: PLAN.md AD-4.
 //
-// POST /api/checkout {petId, amount, currency:'MYR', method, recurring, scenario, client:{fingerprint, elapsedMs}, cardToken?}
-//   -> {status: 'approved'|'declined'|'blocked', receiptId, risk:{score, reasons[]}, fees:{gateway_rm, net_rm, route}}
+// POST /api/checkout {petId, amount, currency:'MYR', method, recurring, scenario, client:{fingerprint, elapsedMs},
+//                     cardToken?, matchRm?}
+//   -> {status: 'approved'|'declined'|'blocked', receiptId, risk:{score, reasons[]}, fees:{gateway_rm, net_rm, route},
+//       matched_rm, shared, ledger_ts?}
+// Approved donations are also written to the shared simulated ledger (server/ledger.ts); if that write fails or
+// times out the payment still succeeds with shared:false.
 // GET  /api/checkout -> {ok:true, version}
 //
 // Demo limitation: the rate counters below live in this function instance's memory, so they reset on cold start
@@ -14,6 +18,8 @@ import metaJson from '../public/model/meta.json';
 import { abuseReasons, scoreAbuse, type AbuseSignals } from '../src/model/abuse';
 import type { AbuseModel, FeeConfig } from '../src/model/types';
 import { isMethod, quote, type PaymentMethod } from '../src/payments/fees';
+import { clientIp, readBody, send, type Handler } from './http';
+import { getAggregate, SHARED_PET_ID, writeRecord } from './ledger';
 
 export const API_VERSION = 'pawrunway-checkout-1';
 
@@ -43,6 +49,8 @@ export interface CheckoutInput {
   scenario: Scenario;
   client: { fingerprint: string; elapsedMs: number };
   cardToken?: string;
+  /** 1:1 match claimed by the client's pool logic; the server clamps it */
+  matchRm: number;
 }
 
 export interface CheckoutResponse {
@@ -51,6 +59,12 @@ export interface CheckoutResponse {
   review: boolean;
   risk: { score: number; reasons: string[] };
   fees: { gateway_rm: number; net_rm: number; route: PaymentMethod };
+  /** match accepted by the server (0 unless approved) */
+  matched_rm: number;
+  /** true when the donation was written to the shared ledger */
+  shared: boolean;
+  /** ledger timestamp of the shared record */
+  ledger_ts?: number;
   synthetic: true;
 }
 
@@ -76,6 +90,8 @@ export function validate(body: unknown): Validation {
   if (b.method === 'card' && b.cardToken === undefined) return { ok: false, message: 'cardToken is required for card payments.' };
   if (b.cardToken !== undefined && (typeof b.cardToken !== 'string' || !TOKEN.test(b.cardToken)))
     return { ok: false, message: 'cardToken is malformed.' };
+  if (b.matchRm !== undefined && (typeof b.matchRm !== 'number' || !Number.isInteger(b.matchRm) || b.matchRm < 0))
+    return { ok: false, message: 'matchRm must be a non-negative whole number.' };
   return {
     ok: true,
     value: {
@@ -87,6 +103,7 @@ export function validate(body: unknown): Validation {
       scenario: scenario as Scenario,
       client: { fingerprint: c.fingerprint, elapsedMs: c.elapsedMs },
       cardToken: b.cardToken as string | undefined,
+      matchRm: (b.matchRm as number | undefined) ?? 0,
     },
   };
 }
@@ -171,8 +188,10 @@ function receiptId(): string {
  * Pure checkout decision. The risk check always runs: 'success', 'auto' and 'attack-demo' all mean "no simulated
  * bank decline", so a client flag can never bypass abuse protection. 'declined' simulates a bank decline (counts
  * toward the device's decline ratio).
+ * For approved gifts to shareable pets, the match is clamped to [0, amount] and to the shared pool balance, then the
+ * record is written to the shared ledger (no IP, fingerprint or card token is stored).
  */
-export function processCheckout(state: RateState, ip: string, input: CheckoutInput, now: number): CheckoutResponse {
+export async function processCheckout(state: RateState, ip: string, input: CheckoutInput, now: number): Promise<CheckoutResponse> {
   const signals = state.signals(ip, input, now);
   const result = scoreAbuse(ABUSE, signals);
   const reasons = abuseReasons(ABUSE, signals, result);
@@ -184,60 +203,47 @@ export function processCheckout(state: RateState, ip: string, input: CheckoutInp
     reasons.unshift('Simulated bank decline (demo outcome selector)');
   } else status = 'approved';
   state.record(ip, input, now, status);
+  const id = receiptId();
+  let matched = 0;
+  let shared = false;
+  if (status === 'approved') {
+    matched = Math.min(input.matchRm, input.amount);
+    if (SHARED_PET_ID.test(input.petId)) {
+      const agg = await getAggregate(now);
+      if (agg.shared) {
+        matched = Math.max(0, Math.min(matched, Math.floor(agg.pool.balanceRm)));
+        shared = await writeRecord(
+          {
+            ts: now,
+            petId: input.petId,
+            amountRm: input.amount,
+            matchedRm: matched,
+            feeCents: Math.round(q.gatewayRm * 100),
+            method: input.method,
+            recurring: input.recurring,
+            receiptId: id,
+          },
+          now,
+        );
+      }
+    }
+  }
   return {
     status,
-    receiptId: receiptId(),
+    receiptId: id,
     review: result.decision === 'review',
     risk: { score: Math.round(result.score * 10000) / 10000, reasons },
     fees: { gateway_rm: q.gatewayRm, net_rm: status === 'approved' ? q.netRm : 0, route: q.recommended },
+    matched_rm: matched,
+    shared,
+    ...(shared ? { ledger_ts: now } : {}),
     synthetic: true,
   };
 }
 
-// --- HTTP adapter (structural types so it runs on Vercel's Node runtime and in unit tests) ---
 
-export interface HttpRequest {
-  method?: string;
-  headers: Record<string, string | string[] | undefined>;
-  body?: unknown;
-  socket?: { remoteAddress?: string };
-  [Symbol.asyncIterator]?: () => AsyncIterator<unknown>;
-}
 
-export interface HttpResponse {
-  statusCode: number;
-  setHeader(name: string, value: string): unknown;
-  end(body?: string): unknown;
-}
-
-function clientIp(req: HttpRequest): string {
-  const fwd = req.headers['x-forwarded-for'];
-  const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0]?.trim();
-  const real = req.headers['x-real-ip'];
-  return first || (Array.isArray(real) ? real[0] : real) || req.socket?.remoteAddress || 'unknown';
-}
-
-async function readBody(req: HttpRequest): Promise<unknown> {
-  if (req.body !== undefined) return typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-  if (!req[Symbol.asyncIterator]) return undefined;
-  let text = '';
-  for await (const chunk of req as AsyncIterable<unknown>) {
-    text += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk as Uint8Array);
-    if (text.length > 10_000) throw new Error('body too large');
-  }
-  return text ? JSON.parse(text) : undefined;
-}
-
-function send(res: HttpResponse, status: number, payload: unknown): void {
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.end(JSON.stringify(payload));
-}
-
-export type CheckoutHandler = (req: HttpRequest, res: HttpResponse) => Promise<void>;
-
-export function createHandler(state = new RateState(), clock: () => number = Date.now): CheckoutHandler {
+export function createHandler(state = new RateState(), clock: () => number = Date.now): Handler {
   return async function handler(req, res) {
     if (req.method === 'GET') return send(res, 200, { ok: true, version: API_VERSION, simulated: true });
     if (req.method !== 'POST') {
@@ -255,7 +261,7 @@ export function createHandler(state = new RateState(), clock: () => number = Dat
     }
     const v = validate(body);
     if (!v.ok) return send(res, 400, { error: v.message });
-    return send(res, 200, processCheckout(state, clientIp(req), v.value, clock()));
+    return send(res, 200, await processCheckout(state, clientIp(req), v.value, clock()));
   };
 }
 

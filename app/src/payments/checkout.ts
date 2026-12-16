@@ -12,6 +12,8 @@ export interface CheckoutRequest {
   scenario: 'auto' | 'success' | 'declined' | 'attack-demo';
   client: { fingerprint: string; elapsedMs: number };
   cardToken?: string;
+  /** 1:1 match this browser's pool logic offers; the server clamps it to the shared pool */
+  matchRm?: number;
 }
 
 export interface CheckoutResult {
@@ -20,6 +22,11 @@ export interface CheckoutResult {
   review?: boolean;
   risk: { score: number; reasons: string[] };
   fees: { gateway_rm: number; net_rm: number; route: string };
+  /** match accepted by the server */
+  matched_rm?: number;
+  /** written to the shared ledger */
+  shared?: boolean;
+  ledger_ts?: number;
 }
 
 export type CheckoutOutcome = { ok: true; result: CheckoutResult } | { ok: false };

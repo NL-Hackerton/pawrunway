@@ -1,5 +1,35 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { gzipSync } from 'node:zlib';
+
+// vite preview does not serve /api/*: by default the shared ledger reports "not configured", as it does without
+// Blob storage. Tests that need the shared ledger register their own route (later routes take precedence).
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/ledger', (r) => r.fulfill({ json: { shared: false, reason: 'Shared ledger storage is not configured.' } }));
+});
+
+const demoPets = JSON.parse(readFileSync(resolve(__dirname, '../public/data/demo_pets.json'), 'utf8')) as { id: string; raised_rm: number }[];
+
+function sharedLedger() {
+  return {
+    shared: true,
+    updatedAt: 1_780_000_000_000,
+    newestTs: 1_780_000_000_000,
+    truncated: false,
+    totals: { donations: 2, grossRm: 600, matchedRm: 100, feesRm: 6.25, netRm: 693.75 },
+    pool: { sizeRm: 3000, usedRm: 100, balanceRm: 2900 },
+    perPet: {
+      'demo-004': { receivedRm: 500, matchedRm: 100, feesRm: 5, count: 1 },
+      'demo-010': { receivedRm: 100, matchedRm: 0, feesRm: 1.25, count: 1 },
+    },
+    recent: [
+      { ts: 1_780_000_000_000, petId: 'demo-010', amountRm: 100, matchedRm: 0, feeCents: 125, method: 'fpx', recurring: false, receiptId: 'SIM-0000000000B2' },
+      { ts: 1_779_999_000_000, petId: 'demo-004', amountRm: 500, matchedRm: 100, feeCents: 500, method: 'card', recurring: false, receiptId: 'SIM-0000000000B1' },
+    ],
+  };
+}
 
 type Status = 'approved' | 'declined' | 'blocked';
 
@@ -353,6 +383,9 @@ test.describe('resilience and sharing', () => {
     await page.goto('/#/costs?mau=5000&scenario=optimistic');
     await expect(page.getByText('Monthly active users: 5,000')).toBeVisible();
     await expect(page.getByTestId('cost-stats')).toContainText('RM0 (runs in the visitor’s browser)');
+    // gzip level 9 of stay_model.json, the notebook's measurement
+    const kb = Math.round(gzipSync(readFileSync(resolve(__dirname, '../public/model/stay_model.json')), { level: 9 }).length / 1024);
+    await expect(page.getByTestId('model-size')).toContainText(`${kb} KB gzip (level 9`);
   });
 
   test('model card shows metrics and limitations', async ({ page }) => {
@@ -360,5 +393,61 @@ test.describe('resilience and sharing', () => {
     await expect(page.getByRole('heading', { name: 'Model comparison' })).toBeVisible();
     await expect(page.getByText('M1 LightGBM (deployable)').first()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Limitations' })).toBeVisible();
+  });
+});
+
+test.describe('shared ledger', () => {
+  test('uses all-visitor totals and adds this browser’s new gift once', async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.route('**/api/ledger', (r) => r.fulfill({ json: sharedLedger() }));
+    await page.route('**/api/checkout', async (route) => {
+      await route.fulfill({
+        json: {
+          status: 'approved',
+          receiptId: 'SIM-0000000000C3',
+          review: false,
+          risk: { score: 0.01, reasons: ['Low risk (score 0.01)'] },
+          fees: { gateway_rm: 0.75, net_rm: 49.25, route: 'ewallet' },
+          matched_rm: 0,
+          shared: true,
+          ledger_ts: 1_780_000_100_000,
+          synthetic: true,
+        },
+      });
+    });
+    const opening = demoPets.find((p) => p.id === 'demo-004')!.raised_rm;
+
+    await page.goto('/');
+    await expect(page.getByTestId('feed-source')).toHaveText('Progress bars include all visitors’ simulated donations.');
+
+    await page.goto('/#/ledger');
+    await expect(page.getByTestId('shared-status')).toContainText('All visitors (simulated)');
+    await expect(page.getByTestId('shared-status')).toContainText('2 simulated donations · RM600 given · RM100 matched.');
+    await expect(page.getByTestId('shared-recent-table')).toContainText('SIM-0000000000B1');
+    const row = page.getByTestId('ledger-table').locator('tr[data-pet="demo-004"]');
+    await expect(row.locator('td').nth(0)).toHaveText((opening + 500).toFixed(2));
+    await expect(row.locator('td').nth(1)).toHaveText('100.00');
+    await expect(page.getByTestId('pool-balance')).toContainText('Balance RM2,900 of RM3,000');
+
+    await page.goto('/#/pet/demo-004');
+    await expect(page.getByTestId('pet-progress')).toContainText('All visitors (simulated)');
+    await page.getByLabel('RM50').check();
+    await page.getByTestId('pay').click();
+    await expect(page.getByTestId('checkout-result')).toContainText('Added to the shared ledger that all visitors see.');
+
+    await page.goto('/#/ledger');
+    // the new gift is newer than the cached aggregate, so it is added on top exactly once
+    await expect(row.locator('td').nth(0)).toHaveText((opening + 550).toFixed(2));
+    await expect(page.getByTestId('donations-table')).toContainText('SIM-0000000000C3');
+    expect(errors).toEqual([]);
+  });
+
+  test('falls back to this browser’s ledger when /api/ledger fails', async ({ page }) => {
+    await page.route('**/api/ledger', (r) => r.abort());
+    await page.goto('/#/ledger');
+    await expect(page.getByTestId('shared-status')).toContainText('Shared ledger unavailable');
+    await page.goto('/');
+    await expect(page.getByTestId('feed-source')).toHaveText('Progress bars include simulated donations made in this browser.');
+    await expect(page.getByTestId('feed').locator('li')).toHaveCount(36);
   });
 });

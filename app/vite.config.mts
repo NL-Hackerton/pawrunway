@@ -2,6 +2,10 @@ import { defineConfig, type Plugin } from 'vite';
 import preact from '@preact/preset-vite';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+// Same measurement as the notebook: gzip level 9 of the exported model file.
+const MODEL_GZIP_BYTES = gzipSync(readFileSync(resolve(import.meta.dirname, 'public/model/stay_model.json')), { level: 9 }).length;
 
 interface VercelHeaderRule {
   source: string;
@@ -33,6 +37,7 @@ function vercelPageHeaders(): Plugin {
 // The widget script itself is built separately as an IIFE (vite.widget.config.mts).
 export default defineConfig({
   plugins: [preact(), vercelPageHeaders()],
+  define: { __MODEL_GZIP_BYTES__: JSON.stringify(MODEL_GZIP_BYTES) },
   build: {
     outDir: 'dist',
     target: 'es2020',

@@ -15,6 +15,10 @@ export interface Donation {
   netRm: number;
   matchedRm: number;
   t: number;
+  /** written to the shared ledger by the checkout function */
+  shared?: boolean;
+  /** shared-ledger timestamp of that record */
+  ledgerTs?: number;
 }
 
 const K_CAMPAIGNS = 'pawrunway.campaigns.v1';

@@ -6,6 +6,7 @@ import type { ListingView } from '../listings';
 import type { FeeConfig } from '../model/types';
 import { checkout, type CheckoutResult } from '../payments/checkout';
 import { METHODS, quote, type PaymentMethod } from '../payments/fees';
+import { refreshShared } from '../sharedLedger';
 import { addDonation, deviceId, randomId } from '../store';
 
 type Mode = 'once' | 'monthly';
@@ -78,12 +79,14 @@ export function SponsorBox({ v, fees }: { v: ListingView; fees: FeeConfig }) {
       scenario: outcome === 'declined' ? 'declined' : 'auto',
       client: { fingerprint, elapsedMs: Date.now() - opened.current },
       cardToken: method === 'card' ? `tok_test_${card}` : undefined,
+      matchRm: matchRm >= 1 ? matchRm : 0,
     });
     if (!r.ok) return setState({ kind: 'unavailable' });
     const res = r.result;
     let matched = 0;
     if (res.status === 'approved') {
-      matched = matchRm >= 1 ? matchRm : 0;
+      const claimed = matchRm >= 1 ? matchRm : 0;
+      matched = typeof res.matched_rm === 'number' ? Math.min(res.matched_rm, claimed) : claimed;
       addDonation({
         receiptId: res.receiptId,
         petId: v.id,
@@ -94,7 +97,10 @@ export function SponsorBox({ v, fees }: { v: ListingView; fees: FeeConfig }) {
         netRm: res.fees.net_rm,
         matchedRm: matched,
         t: Date.now(),
+        shared: res.shared === true,
+        ledgerTs: typeof res.ledger_ts === 'number' ? res.ledger_ts : undefined,
       });
+      if (res.shared) void refreshShared();
     }
     setState({ kind: 'result', result: res, matched, net: res.fees.net_rm });
   };
@@ -230,6 +236,7 @@ function ResultView({ r, matched, net }: { r: CheckoutResult; matched: number; n
           {r.review ? ` ${t('result.review')}` : ''}
         </p>
       ) : null}
+      {r.status === 'approved' ? <p class="small">{t(r.shared ? 'result.sharedYes' : 'result.sharedNo')}</p> : null}
       <p class="muted small">{t('result.risk', { score: r.risk.score.toFixed(2) })}</p>
       <ul class="reasons">
         {r.risk.reasons.map((x, i) => (

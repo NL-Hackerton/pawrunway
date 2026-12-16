@@ -10,6 +10,7 @@ import { goalRm } from './model/goal';
 import { allocate } from './model/matching';
 import type { DemoPet, FeatureRecord, Meta } from './model/types';
 import type { Campaign } from './share';
+import { useShared, type SharedLedger, type SharedState } from './sharedLedger';
 import { getCampaigns, getDonations, useStore, type Donation } from './store';
 
 export interface Listing {
@@ -49,7 +50,51 @@ export interface Views {
   poolRm: number;
   poolUsedRm: number;
   poolBalanceRm: number;
+  /** this browser's simulated donations */
   donations: Donation[];
+  /** shared ledger when available (totals then cover all visitors), else null */
+  shared: SharedLedger | null;
+  sharedState: SharedState['kind'];
+}
+
+/** Money attributed to one animal from one source (a donation, or a shared per-animal total). */
+export interface Contribution {
+  petId: string;
+  receivedRm: number;
+  matchedRm: number;
+  feesRm: number;
+  netRm: number;
+}
+
+/** Is this local donation already counted in the shared aggregate? */
+export function inShared(d: Donation, shared: SharedLedger, recentIds: Set<string>): boolean {
+  return recentIds.has(d.receiptId) || (d.shared === true && d.ledgerTs !== undefined && d.ledgerTs <= shared.newestTs);
+}
+
+/**
+ * Contributions to show: the shared per-animal totals plus this browser's donations not yet in them
+ * (pending behind the cache, or never shared); without a shared ledger, this browser's donations only.
+ */
+export function contributionsFor(donations: Donation[], shared: SharedLedger | null): Contribution[] {
+  const local = (d: Donation): Contribution => ({
+    petId: d.petId,
+    receivedRm: d.amount,
+    matchedRm: d.matchedRm,
+    feesRm: d.feeRm,
+    netRm: d.netRm,
+  });
+  if (!shared) return donations.map(local);
+  const recentIds = new Set(shared.recent.map((r) => r.receiptId));
+  const fromShared = Object.entries(shared.perPet).map(
+    ([petId, p]): Contribution => ({
+      petId,
+      receivedRm: p.receivedRm,
+      matchedRm: p.matchedRm,
+      feesRm: p.feesRm,
+      netRm: p.receivedRm - p.feesRm,
+    }),
+  );
+  return [...fromShared, ...donations.filter((d) => !inShared(d, shared, recentIds)).map(local)];
 }
 
 const DAY = 86_400_000;
@@ -113,10 +158,13 @@ export function buildViews(
   data: AppData,
   campaigns: Campaign[],
   donations: Donation[],
+  sharedState: SharedState = { kind: 'failed' },
   now = Date.now(),
   poolRm = MATCH_POOL_RM,
   includeDemo = true,
 ): Views {
+  const shared = sharedState.kind === 'ok' ? sharedState.ledger : null;
+  const contributions = contributionsFor(donations, shared);
   const listings = [...campaigns.map((c) => campaignListing(c, data.meta)), ...(includeDemo ? data.pets.map(demoListing) : [])];
   const assessed = listings.map((l) => {
     const a = assess(data.model, data.meta, l.record);
@@ -132,15 +180,15 @@ export function buildViews(
     floor: data.meta.matching.fast_floor,
   });
   const agg = new Map<string, { received: number; matched: number; fees: number; net: number }>();
-  for (const d of donations) {
-    const s = agg.get(d.petId) ?? { received: 0, matched: 0, fees: 0, net: 0 };
-    s.received += d.amount;
-    s.matched += d.matchedRm;
-    s.fees += d.feeRm;
-    s.net += d.netRm;
-    agg.set(d.petId, s);
+  for (const c of contributions) {
+    const s = agg.get(c.petId) ?? { received: 0, matched: 0, fees: 0, net: 0 };
+    s.received += c.receivedRm;
+    s.matched += c.matchedRm;
+    s.fees += c.feesRm;
+    s.net += c.netRm;
+    agg.set(c.petId, s);
   }
-  const poolUsedRm = donations.reduce((s, d) => s + d.matchedRm, 0);
+  const poolUsedRm = contributions.reduce((s, c) => s + c.matchedRm, 0);
   const poolBalanceRm = Math.max(0, poolRm - poolUsedRm);
   const list = assessed.map(({ l, a, goal }, i): ListingView => {
     const s = agg.get(l.id) ?? { received: 0, matched: 0, fees: 0, net: 0 };
@@ -169,6 +217,8 @@ export function buildViews(
     poolUsedRm,
     poolBalanceRm,
     donations,
+    shared,
+    sharedState: sharedState.kind,
   };
 }
 
@@ -176,12 +226,13 @@ export function buildViews(
  * View for a campaign opened from a shared link that is not published in this browser:
  * it is outside this browser's matching pool, so no match is offered.
  */
-export function standaloneView(data: AppData, c: Campaign, donations: Donation[]): ListingView {
-  return buildViews(data, [c], donations.filter((d) => d.petId === c.id), Date.now(), 0, false).list[0];
+export function standaloneView(data: AppData, c: Campaign, donations: Donation[], sharedState: SharedState): ListingView {
+  return buildViews(data, [c], donations.filter((d) => d.petId === c.id), sharedState, Date.now(), 0, false).list[0];
 }
 
-/** Views recomputed whenever the local store changes. */
+/** Views recomputed whenever the local store or the shared ledger changes. */
 export function useViews(data: AppData): Views {
   const version = useStore();
-  return useMemo(() => buildViews(data, getCampaigns(), getDonations()), [data, version]);
+  const sharedState = useShared();
+  return useMemo(() => buildViews(data, getCampaigns(), getDonations(), sharedState), [data, version, sharedState]);
 }

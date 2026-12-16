@@ -110,6 +110,9 @@ export function Home({ data, query }: { data: AppData; query: URLSearchParams })
           </label>
         </div>
         {sort === 'need' ? <p class="note">{t('home.needHint')}</p> : null}
+        <p class="note" data-testid="feed-source">
+          {t(views.shared ? 'home.progressShared' : 'home.progressLocal')}
+        </p>
         {shown.length === 0 ? (
           <div class="empty">
             <p>{t('home.empty')}</p>

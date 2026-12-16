@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createHandler, RateState, type CheckoutHandler, type HttpRequest, type HttpResponse } from '../server/checkout';
+import { createHandler, RateState } from '../server/checkout';
+import type { Handler as CheckoutHandler, HttpRequest, HttpResponse } from '../server/http';
 
 interface Captured {
   status: number;
